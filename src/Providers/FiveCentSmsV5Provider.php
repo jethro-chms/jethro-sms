@@ -684,7 +684,7 @@ class FiveCentSmsV5Provider implements SmsProvider
                 return \Result::failure($result->getError());
             }
             $data = $result->getValue();
-            $errorMsg = \is_array($data) && !empty($data['error']) ? (string) $data['error'] : '';
+            $errorMsg = !empty($data['error']) ? (string) $data['error'] : '';
             if ($errorMsg !== '') {
                 // "Already exists" means the number is on the account but
                 // still awaiting verification — the "click the link" state,
@@ -760,7 +760,7 @@ class FiveCentSmsV5Provider implements SmsProvider
                 return \Result::failure($apiResult->getError());
             }
             $data = $apiResult->getValue();
-            $errorMsg = \is_array($data) && !empty($data['error']) ? $data['error'] : '';
+            $errorMsg = !empty($data['error']) ? (string) $data['error'] : '';
             if ($errorMsg !== '') {
                 return \Result::failure($errorMsg);
             }
@@ -800,10 +800,13 @@ class FiveCentSmsV5Provider implements SmsProvider
     /**
      * Create a sender ID via the 5centsms v5 API.
      *
-     * POSTs to /senderid with the given value.  Returns the parsed JSON
-     * response body on success, or an HTTP error on failure.
+     * POSTs to /senderid with the given value.  Returns the decoded JSON
+     * object on success.  A connection failure, or a body that is not a JSON
+     * object (e.g. a proxy's or web server's HTML 404 page), is a failure:
+     * treating it as an empty reply would report a registration that never
+     * reached 5CentSMS as created.
      *
-     * @return \Result<array, string>
+     * @return \Result<array<string, mixed>, string>
      */
     private function createSenderViaApi(string $senderId): \Result
     {
@@ -831,7 +834,10 @@ class FiveCentSmsV5Provider implements SmsProvider
         }
 
         $data = json_decode($response->getValue()->body, true);
-        return \Result::success(\is_array($data) ? $data : []);
+        if (!\is_array($data)) {
+            return \Result::failure('Invalid JSON response from sender ID creation API. Raw: ' . $response->getValue()->body);
+        }
+        return \Result::success($data);
     }
 
     /**

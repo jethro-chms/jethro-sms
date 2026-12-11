@@ -11,6 +11,9 @@
  *   - deleteSenderNumber(): resolve-then-delete (GET list → DELETE by record
  *     id with credentials in the body), unknown number fails without a
  *     DELETE call, upstream error / invalid JSON surface as failures
+ *   - registerSenderNumber() / registerSenderId(): a non-JSON reply to
+ *     POST /senderid (e.g. an HTML 404 page) fails instead of reporting
+ *     the registration as sent
  *   - cache invalidation ('sms_senderids') after a successful delete
  *   - DELETE_SENDER_NUMBER capability declared
  *
@@ -21,7 +24,7 @@
 namespace Test\Sms\V5SenderRecords;
 
 use function \Test\{test, assert_true, assert_false, assert_eq, assert_contains};
-use \Sms\{PhoneNumber, HttpClient, HttpRequest, HttpResponse};
+use \Sms\{PhoneNumber, HttpClient, HttpRequest, HttpResponse, ContactPhoneNumber, SenderID, RegistrationStep};
 use \Sms\SenderNumberRecord;
 use Sms\Providers\FiveCentSmsV5Provider;
 
@@ -267,6 +270,43 @@ test('deleteSenderNumber(): invalid JSON on delete response fails', function () 
 
     $result = $provider->deleteSenderNumber(new PhoneNumber('0491570313'));
     assert_true($result->isFailure(), 'Invalid JSON should fail');
+    assert_contains($result->getError(), 'Invalid JSON');
+});
+
+// ===========================================================================
+// registerSenderNumber() / registerSenderId(): POST /senderid replies
+// ===========================================================================
+
+test('registerSenderNumber(): JSON reply reports the verification link as sent', function () {
+    $http = new QueueHttpClient(successResponse(json_encode(['error' => '', 'id' => 'abc', 'message' => 'Sender ID created'])));
+    $provider = makeProvider($http);
+
+    $result = $provider->registerSenderNumber(new ContactPhoneNumber(new PhoneNumber('0491570157'), 'Office'));
+
+    assert_true($result->isSuccess(), 'Expected success Result: ' . ($result->isFailure() ? $result->getError() : ''));
+    $step = $result->getValue();
+    assert_true($step instanceof RegistrationStep, 'Success carries a RegistrationStep');
+    assert_contains($step->message, 'Verification link sent to 0491570157');
+    assert_eq($http->requests[0]->method, 'POST', 'Registration POSTs');
+    assert_eq($http->requests[0]->url, 'https://api.test.example/v5/senderid', 'Registration hits POST /senderid');
+});
+
+test('registerSenderNumber(): non-JSON reply (HTML 404 page) fails instead of claiming a link was sent', function () {
+    $provider = makeProvider(new QueueHttpClient(successResponse("File not found.\n")));
+
+    $result = $provider->registerSenderNumber(new ContactPhoneNumber(new PhoneNumber('0491570157'), 'Office'));
+
+    assert_true($result->isFailure(), 'A reply that is not JSON must not report the link as sent');
+    assert_contains($result->getError(), 'Invalid JSON');
+    assert_contains($result->getError(), 'File not found.');
+});
+
+test('registerSenderId(): non-JSON reply fails instead of reporting the Sender ID as created', function () {
+    $provider = makeProvider(new QueueHttpClient(successResponse('<html><body>Bad Gateway</body></html>')));
+
+    $result = $provider->registerSenderId(new SenderID('StBarnabas'));
+
+    assert_true($result->isFailure(), 'A reply that is not JSON must not report the Sender ID as created');
     assert_contains($result->getError(), 'Invalid JSON');
 });
 
